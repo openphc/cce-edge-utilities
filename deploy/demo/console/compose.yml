@@ -1,0 +1,75 @@
+# LOCAL ONLY (deploy/ is listed in .git/info/exclude). The demonstration in a browser: the console
+# (stubs/demo-console) behind Caddy, which serves one page per party on its own domain, over HTTPS with
+# Let's Encrypt certificates, behind one password. Caddy also serves the participants' ONIX receivers on
+# the same domains, the url of their DeDi records (Caddyfile).
+#
+#   deploy/demo/console/console.sh up -d --build      (console.sh reads ../.env)
+#
+# Its own compose project, so that the demonstration's reset (scripts/acceptance/reset.sh) leaves it
+# running. It joins the demonstration's networks, which reset.sh keeps; stop the console before taking
+# the demonstration down with `docker compose down`, which removes them.
+#
+# The console has no Docker access. The jobs that need it, reset and the privacy check, run on the
+# server by the demo-control service (setup.sh, control.sh); the console asks for them through the
+# shared control folder.
+name: cce-demo-console
+
+services:
+  console:
+    image: demo-console:demo
+    build: ../../../stubs/demo-console
+    restart: unless-stopped
+    # The server's user, who owns the control folder.
+    user: "${CONSOLE_UID:-1000}:${CONSOLE_GID:-1000}"
+    environment:
+      # Clean start gives the stubs new addresses: look names up again after 5 s, not 30.
+      JAVA_OPTS: -Dsun.net.inetaddr.ttl=5
+      CONSOLE_A_PARTICIPANTID: ${A_SUBSCRIBER_ID}
+      CONSOLE_A_DBPASSWORD: ${A_DB_PASSWORD}
+      CONSOLE_B_PARTICIPANTID: ${B_SUBSCRIBER_ID}
+      CONSOLE_B_DBPASSWORD: ${B_DB_PASSWORD}
+      CONSOLE_CENTRE_PARTICIPANTID: ${CENTRE_SUBSCRIBER_ID}
+      CONSOLE_LINKS_A: https://${A_HOST:-spice.edge.mdtlabs.org}
+      CONSOLE_LINKS_B: https://${B_HOST:-openmrs.edge.mdtlabs.org}
+      CONSOLE_LINKS_CENTRE: https://${CENTRE_HOST:-case-mgmt.edge.mdtlabs.org}
+    volumes:
+      - ${CONTROL_DIR:-../../../../control}:/control
+    networks: [web, local-a, local-b, stubs]
+
+  caddy:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    environment:
+      A_HOST: ${A_HOST:-spice.edge.mdtlabs.org}
+      B_HOST: ${B_HOST:-openmrs.edge.mdtlabs.org}
+      CENTRE_HOST: ${CENTRE_HOST:-case-mgmt.edge.mdtlabs.org}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # The console's user and password hash, written by setup.sh.
+      - ${AUTH_FILE:-../../../../console-auth.caddy}:/etc/caddy/auth.caddy:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    # "onix": to the ONIX receivers it serves on the domains (Caddyfile).
+    networks: [web, onix]
+
+volumes:
+  caddy-data: {}
+  caddy-config: {}
+
+networks:
+  web: {}
+  local-a:
+    external: true
+    name: cce-demo_local-a
+  local-b:
+    external: true
+    name: cce-demo_local-b
+  stubs:
+    external: true
+    name: cce-demo_stubs
+  onix:
+    external: true
+    name: cce-demo_network

@@ -1,0 +1,50 @@
+// ==============================================================================
+// demo-console
+// ==============================================================================
+// LOCAL ONLY (listed in .git/info/exclude). The demonstration in a browser: one page for each party,
+// facility A (the seeker), facility B (the provider) and the centre, which starts the scenarios,
+// shows each referral as A's edge tracks it, and what B and the centre received. It reads both edges'
+// databases and the HMIS stubs; it changes nothing but by the stubs' scenarios, AT-15's MISSED shortcut
+// and the jobs it asks the server's demo-control service to run (reset, privacy check).
+// Not a deliverable. Java 21 and Spring Boot 4.2, as the stubs.
+// ==============================================================================
+plugins {
+    id 'java'
+    id 'org.springframework.boot' version '4.2.0'
+    id 'io.spring.dependency-management' version '1.1.7'
+}
+
+group = 'org.openphc.cce'
+version = '0.1.0'
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(21)
+    }
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    implementation 'org.springframework.boot:spring-boot-starter-webmvc'
+    implementation 'org.springframework.boot:spring-boot-starter-jdbc'
+    implementation 'org.springframework.boot:spring-boot-starter-actuator'
+    runtimeOnly 'org.postgresql:postgresql'
+
+    testImplementation 'org.springframework.boot:spring-boot-starter-test'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+tasks.named('bootJar') {
+    archiveFileName = 'demo-console.jar'
+}
+
+tasks.named('jar') {
+    enabled = false
+}
+
+tasks.named('test') {
+    useJUnitPlatform()
+}

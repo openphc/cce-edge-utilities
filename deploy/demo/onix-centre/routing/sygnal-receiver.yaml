@@ -1,0 +1,10 @@
+# The centre's sygnalReceiver, /sygnal/receiver/<action>: an escalated flag goes to the centre's stub
+# (sygnal-exchange.md section 6: "At the centre, the receiver module routes sygnal/deviation/flag to
+# the stub"). The router adds the action: <CENTRE_STUB_URL>/sygnal/deviation/flag.
+routingRules:
+  - version: "2.0.0"
+    targetType: "url"
+    target:
+      url: "${CENTRE_STUB_URL}"
+    endpoints:
+      - sygnal/deviation/flag

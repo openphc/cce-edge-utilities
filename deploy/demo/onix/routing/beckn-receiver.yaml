@@ -1,0 +1,29 @@
+# Both Beckn receivers, /bap/receiver/<action> and /bpp/receiver/<action>: every message from the
+# network goes to the facility's HMIS. The router appends the action to the URL:
+# <HMIS_URL>/beckn/confirm, <HMIS_URL>/beckn/on_confirm.
+routingRules:
+  - version: "2.0.0"
+    targetType: "url"
+    target:
+      url: "${HMIS_URL}/beckn"
+    endpoints:
+      # Requests, for the facility as provider.
+      - select
+      - init
+      - confirm
+      - status
+      - cancel
+      - support
+      - track
+      - update
+      - rate
+      # Callbacks, for the facility as seeker.
+      - on_select
+      - on_init
+      - on_confirm
+      - on_status
+      - on_cancel
+      - on_support
+      - on_track
+      - on_update
+      - on_rate

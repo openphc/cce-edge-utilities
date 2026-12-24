@@ -1,0 +1,23 @@
+# dedi-proxy, stub mode (DEDI_MODE=stub, AT-14 only): answers the edge's query of the network's
+# registry (D-36), <url>/query/<network id>, in place of DeDi, with B's record in the state AT-14
+# needs. We cannot change B's real DeDi record. The nginx image fills the ${...} values from the
+# environment the compose file gives it.
+#
+# Only the three fields the edge reads are given: details.subscriber_id, details.url and state, with
+# the Sygnal receivers of this demonstration's ONIX as url. B's state is B_DEDI_STATE in the
+# environment, live by default: AT-14 sets it to inactive (scripts/acceptance/run.sh).
+server {
+    listen 8080;
+
+    location = /registry/dedi/query/${NETWORK_ID} {
+        default_type application/json;
+        return 200 '{"message":"ok","data":{"registry_name":"${NETWORK_ID}","total_records":3,"records":[
+            {"details":{"subscriber_id":"${A_SUBSCRIBER_ID}","url":"http://onix-a:8080/sygnal/receiver"},"state":"live"},
+            {"details":{"subscriber_id":"${B_SUBSCRIBER_ID}","url":"http://onix-b:8080/sygnal/receiver"},"state":"${B_STATE}"},
+            {"details":{"subscriber_id":"${CENTRE_SUBSCRIBER_ID}","url":"http://onix-centre:8080/sygnal/receiver"},"state":"live"}]}}';
+    }
+
+    location / {
+        return 404;
+    }
+}

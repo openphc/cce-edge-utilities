@@ -1,0 +1,39 @@
+name: stubs
+
+on:
+  push:
+    branches: [main, demo]
+    paths:
+      - 'stubs/**'
+      - '.github/workflows/stubs.yml'
+  pull_request:
+    paths:
+      - 'stubs/**'
+      - '.github/workflows/stubs.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        stub: [hmis-stub, demo-console]
+    steps:
+      - uses: actions/checkout@v4
+      # The HMIS stub's tests read the contracts of the edge repository, two folders up.
+      - uses: actions/checkout@v4
+        with:
+          repository: openphc/cce-edge
+          ref: demo
+          path: edge
+          sparse-checkout: docs/contracts
+      - run: cp -r edge/docs .
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - run: ./gradlew build
+        working-directory: stubs/${{ matrix.stub }}

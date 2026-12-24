@@ -1,0 +1,17 @@
+# sygnalReceiver, /sygnal/receiver/<action>: a flag raised against the facility goes to its HMIS, an
+# on_flag answering the edge's flag to the edge (sygnal-exchange.md section 6, receiver routing; D-23).
+# The router adds the action: <HMIS_URL>/sygnal/deviation/flag, and <EDGE_SYGNAL_URL>/sygnal/deviation/
+# on_flag, which the edge takes at any path on its Sygnal port (C-16).
+routingRules:
+  - version: "2.0.0"
+    targetType: "url"
+    target:
+      url: "${HMIS_URL}"
+    endpoints:
+      - sygnal/deviation/flag
+  - version: "2.0.0"
+    targetType: "url"
+    target:
+      url: "${EDGE_SYGNAL_URL}"
+    endpoints:
+      - sygnal/deviation/on_flag
