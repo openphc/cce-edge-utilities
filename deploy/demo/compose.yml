@@ -1,0 +1,311 @@
+# The demonstration: installations A (seeker) and B (provider), each with
+#
+#   ONIX v1.9.4 -> cce-edge (audit converter, matcher, deviation notifier) -> PostgreSQL
+#
+# and the centre, which stands in for Case Management: an ONIX with a Sygnal receiver only.
+#
+# Beckn part, the audit route of build step 2: every Beckn message ONIX carries becomes an audit
+# record, which ONIX exports over OTLP to the edge. The edge's converter turns the hand-offs into
+# events and hands them to its matcher (D-35).
+#
+# Sygnal part: the edge flags a breach to the counter-party through its ONIX's Sygnal caller; the
+# counter-party's ONIX routes the flag to its HMIS, and the HMIS's on_flag back to the edge's Sygnal
+# port (D-23). A missed step is escalated to the centre. See README.md.
+#
+#   docker compose up -d
+#
+# Each installation has its own internal network, which only its own services join: the edge's local
+# listener, its OTLP port and its Sygnal port are reachable from nowhere else (N-8, CR-1). The three
+# ONIX also join the "network" network, where they reach each other, the registry and the schemas.
+#
+# The facility's HMIS is not started here. ONIX routes the messages it receives to A_HMIS_URL or
+# B_HMIS_URL, by default a service named hmis-a or hmis-b on the installation's network.
+
+name: cce-demo
+
+x-onix: &onix
+  image: fidedocker/onix-adapter:1.9.4
+  command: ["./server", "--config=/app/config/onix.yaml"]
+  restart: unless-stopped
+  environment: &onix-env
+    # ONIX asks its log exporter for plaintext through a gRPC dial option, which the exporter's
+    # default TLS overrides: without these the export to the edge fails. Converter section 7.
+    OTEL_EXPORTER_OTLP_INSECURE: "true"
+    OTEL_EXPORTER_OTLP_LOGS_INSECURE: "true"
+    # Converter section 7: wait for the edge's answer, which comes after the matcher has taken the events.
+    OTEL_EXPORTER_OTLP_LOGS_TIMEOUT: "60000"
+    OTEL_BLRP_EXPORT_TIMEOUT: "60000"
+
+x-render: &render
+  image: alpine:3.20
+  command: ["sh", "/templates/render.sh", "/templates", "/rendered"]
+  restart: "no"
+  network_mode: none
+  environment: &render-env
+    # warn keeps the logs short. At info ONIX logs every request body, patient data included, which is
+    # allowed (D-34).
+    ONIX_LOG_LEVEL: ${ONIX_LOG_LEVEL:-warn}
+    BECKN_REGISTRY_URL: ${BECKN_REGISTRY_URL:?set BECKN_REGISTRY_URL in .env}
+    BECKN_ALLOWED_NETWORK_IDS: ${BECKN_ALLOWED_NETWORK_IDS:-}
+    BECKN_CORE_SCHEMA_URL: ${BECKN_CORE_SCHEMA_URL:-https://raw.githubusercontent.com/beckn/protocol-specifications-v2/refs/tags/core-v2.0.0-lts/api/v2.0.0/beckn.yaml}
+    BECKN_SCHEMA_ALLOWED_DOMAINS: ${BECKN_SCHEMA_ALLOWED_DOMAINS:-beckn.org,raw.githubusercontent.com,schema.beckn.io}
+
+x-postgres: &postgres
+  image: postgres:16-alpine
+  restart: unless-stopped
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -U cce_user -d ccedb"]
+    interval: 5s
+    retries: 20
+
+x-redis: &redis
+  image: redis:7.4-alpine
+  command: ["redis-server", "--save", "", "--appendonly", "no"]
+  restart: unless-stopped
+  healthcheck:
+    test: ["CMD", "redis-cli", "ping"]
+    interval: 5s
+    retries: 10
+
+# The edges' way to DeDi, the network's registry, where an edge finds the receiver's url for a flag
+# (D-36): one per installation, on its internal network and on "network", since the edge cannot reach
+# DeDi from its own. By default it passes the query through to the real DeDi (dedi/proxy.conf.template).
+# AT-14 alone switches it to a stub that answers with B inactive (DEDI_MODE=stub,
+# dedi/stub.conf.template). Not part of ONIX, which looks up signing keys in DeDi itself.
+x-dedi-proxy: &dedi-proxy
+  image: nginx:1.27-alpine
+  restart: unless-stopped
+  environment:
+    DEDI_URL: ${BECKN_REGISTRY_URL:?set BECKN_REGISTRY_URL in .env}
+    NETWORK_ID: ${BECKN_ALLOWED_NETWORK_IDS:?set BECKN_ALLOWED_NETWORK_IDS in .env}
+    A_SUBSCRIBER_ID: ${A_SUBSCRIBER_ID:?set A_SUBSCRIBER_ID in .env}
+    B_SUBSCRIBER_ID: ${B_SUBSCRIBER_ID:?set B_SUBSCRIBER_ID in .env}
+    CENTRE_SUBSCRIBER_ID: ${CENTRE_SUBSCRIBER_ID:?set CENTRE_SUBSCRIBER_ID in .env}
+    # Stub mode only: the state of B's record. AT-14 sets inactive (scripts/acceptance/run.sh).
+    B_STATE: ${B_DEDI_STATE:-live}
+  volumes:
+    - ./dedi/${DEDI_MODE:-proxy}.conf.template:/etc/nginx/templates/default.conf.template:ro
+
+# The image is built from the edge's boot jar: build it first (README.md).
+x-edge: &edge
+  image: cce-edge:demo
+  build: ../..
+  restart: unless-stopped
+
+services:
+  # ---------------------------------------------------------------- installation A
+  render-a:
+    <<: *render
+    environment:
+      <<: *render-env
+      APP_NAME: onix-a
+      SUBSCRIBER_ID: ${A_SUBSCRIBER_ID:?set A_SUBSCRIBER_ID in .env}
+      KEY_ID: ${A_KEY_ID:?set A_KEY_ID in .env}
+      SIGNING_PUBLIC_KEY: ${A_SIGNING_PUBLIC_KEY:?set A_SIGNING_PUBLIC_KEY in .env}
+      SIGNING_PRIVATE_KEY: ${A_SIGNING_PRIVATE_KEY:?set A_SIGNING_PRIVATE_KEY in .env}
+      ENCR_PUBLIC_KEY: ${A_ENCR_PUBLIC_KEY:?set A_ENCR_PUBLIC_KEY in .env}
+      ENCR_PRIVATE_KEY: ${A_ENCR_PRIVATE_KEY:?set A_ENCR_PRIVATE_KEY in .env}
+      REDIS_ADDR: redis-a:6379
+      CONVERTER_OTLP_ENDPOINT: edge-a:4317   # the edge's audit converter
+      HMIS_URL: ${A_HMIS_URL:-http://hmis-a:8080}
+      EDGE_SYGNAL_URL: http://edge-a:8081       # the edge's Sygnal port (C-16)
+    volumes:
+      - ./onix:/templates:ro
+      - onix-config-a:/rendered
+
+  redis-a:
+    <<: *redis
+    networks: [local-a]
+
+  onix-a:
+    <<: *onix
+    environment:
+      <<: *onix-env
+      POD_NAME: onix-a   # the last part of parent_id (converter section 7)
+    depends_on:
+      render-a: { condition: service_completed_successfully }
+      redis-a: { condition: service_healthy }
+      edge-a: { condition: service_healthy }
+    volumes:
+      - onix-config-a:/app/config
+      - ../../docs/contracts/onix/audit-fields.yaml:/app/config/audit-fields.yaml:ro
+      - ../../docs/contracts/sygnal:/app/config/sygnal:ro   # the Sygnal v0.9 document (D-18)
+      - ${HEALTH_SCHEMA_DIR:?set HEALTH_SCHEMA_DIR in .env}:/app/config/schema:ro
+    # The HMIS's way in, if it runs outside this file: its callers, /bap/caller/ and /bpp/caller/.
+    ports:
+      - "127.0.0.1:${A_ONIX_PORT:-8081}:8080"
+    networks: [local-a, network]
+
+  edge-a:
+    <<: *edge
+    environment:
+      DB_HOST: postgres-a
+      DB_PASSWORD: ${A_DB_PASSWORD:?set A_DB_PASSWORD in .env}
+      CCE_EDGE_PARTICIPANT_ID: ${A_SUBSCRIBER_ID}   # the facility it serves (D-31)
+      # The Sygnal caller module of A's ONIX (C-15).
+      CCE_EDGE_ONIX_CALLER_URL: http://onix-a:8080/sygnal/caller
+      # The network, and its registry, where the counter-party's address is found (D-36): the
+      # real DeDi, through dedi-proxy-a on A's network.
+      CCE_EDGE_NETWORK_ID: ${BECKN_ALLOWED_NETWORK_IDS:?set BECKN_ALLOWED_NETWORK_IDS in .env}
+      CCE_EDGE_REGISTRY_URL: http://dedi-proxy-a:8080/registry/dedi
+      # The registry's answer is read again after 15 seconds, not an hour, so that AT-14's change of
+      # B's state is seen within its 2 minutes.
+      CCE_EDGE_REGISTRY_CACHE_TTL: PT15S
+      # Where a missed deviation is escalated: the centre's subscriber id (R-28).
+      CCE_EDGE_CASE_MANAGEMENT_PARTICIPANT_ID: ${CENTRE_SUBSCRIBER_ID:?set CENTRE_SUBSCRIBER_ID in .env}
+    depends_on:
+      postgres-a: { condition: service_healthy }
+      dedi-proxy-a: { condition: service_started }
+    networks: [local-a]
+
+  dedi-proxy-a:
+    <<: *dedi-proxy
+    networks: [local-a, network]
+
+  postgres-a:
+    <<: *postgres
+    environment:
+      POSTGRES_DB: ccedb
+      POSTGRES_USER: cce_user
+      POSTGRES_PASSWORD: ${A_DB_PASSWORD}
+    volumes:
+      - db-a:/var/lib/postgresql/data
+    networks: [local-a]
+
+  # ---------------------------------------------------------------- installation B
+  render-b:
+    <<: *render
+    environment:
+      <<: *render-env
+      APP_NAME: onix-b
+      SUBSCRIBER_ID: ${B_SUBSCRIBER_ID:?set B_SUBSCRIBER_ID in .env}
+      KEY_ID: ${B_KEY_ID:?set B_KEY_ID in .env}
+      SIGNING_PUBLIC_KEY: ${B_SIGNING_PUBLIC_KEY:?set B_SIGNING_PUBLIC_KEY in .env}
+      SIGNING_PRIVATE_KEY: ${B_SIGNING_PRIVATE_KEY:?set B_SIGNING_PRIVATE_KEY in .env}
+      ENCR_PUBLIC_KEY: ${B_ENCR_PUBLIC_KEY:?set B_ENCR_PUBLIC_KEY in .env}
+      ENCR_PRIVATE_KEY: ${B_ENCR_PRIVATE_KEY:?set B_ENCR_PRIVATE_KEY in .env}
+      REDIS_ADDR: redis-b:6379
+      CONVERTER_OTLP_ENDPOINT: edge-b:4317   # the edge's audit converter
+      HMIS_URL: ${B_HMIS_URL:-http://hmis-b:8080}
+      EDGE_SYGNAL_URL: http://edge-b:8081       # the edge's Sygnal port (C-16)
+    volumes:
+      - ./onix:/templates:ro
+      - onix-config-b:/rendered
+
+  redis-b:
+    <<: *redis
+    networks: [local-b]
+
+  onix-b:
+    <<: *onix
+    environment:
+      <<: *onix-env
+      POD_NAME: onix-b
+    depends_on:
+      render-b: { condition: service_completed_successfully }
+      redis-b: { condition: service_healthy }
+      edge-b: { condition: service_healthy }
+    volumes:
+      - onix-config-b:/app/config
+      - ../../docs/contracts/onix/audit-fields.yaml:/app/config/audit-fields.yaml:ro
+      - ../../docs/contracts/sygnal:/app/config/sygnal:ro   # the Sygnal v0.9 document (D-18)
+      - ${HEALTH_SCHEMA_DIR}:/app/config/schema:ro
+    ports:
+      - "127.0.0.1:${B_ONIX_PORT:-8082}:8080"
+    networks: [local-b, network]
+
+  edge-b:
+    <<: *edge
+    environment:
+      DB_HOST: postgres-b
+      DB_PASSWORD: ${B_DB_PASSWORD:?set B_DB_PASSWORD in .env}
+      CCE_EDGE_PARTICIPANT_ID: ${B_SUBSCRIBER_ID}   # the facility it serves (D-31)
+      # The Sygnal caller module of B's ONIX (C-15).
+      CCE_EDGE_ONIX_CALLER_URL: http://onix-b:8080/sygnal/caller
+      # The network, and its registry, where the counter-party's address is found (D-36): the
+      # real DeDi, through dedi-proxy-b on B's network.
+      CCE_EDGE_NETWORK_ID: ${BECKN_ALLOWED_NETWORK_IDS:?set BECKN_ALLOWED_NETWORK_IDS in .env}
+      CCE_EDGE_REGISTRY_URL: http://dedi-proxy-b:8080/registry/dedi
+      # The registry's answer is read again after 15 seconds, not an hour, so that AT-14's change of
+      # B's state is seen within its 2 minutes.
+      CCE_EDGE_REGISTRY_CACHE_TTL: PT15S
+      # Where a missed deviation is escalated: the centre's subscriber id (R-28).
+      CCE_EDGE_CASE_MANAGEMENT_PARTICIPANT_ID: ${CENTRE_SUBSCRIBER_ID:?set CENTRE_SUBSCRIBER_ID in .env}
+    depends_on:
+      postgres-b: { condition: service_healthy }
+      dedi-proxy-b: { condition: service_started }
+    networks: [local-b]
+
+  dedi-proxy-b:
+    <<: *dedi-proxy
+    networks: [local-b, network]
+
+  postgres-b:
+    <<: *postgres
+    environment:
+      POSTGRES_DB: ccedb
+      POSTGRES_USER: cce_user
+      POSTGRES_PASSWORD: ${B_DB_PASSWORD}
+    volumes:
+      - db-b:/var/lib/postgresql/data
+    networks: [local-b]
+
+  # ---------------------------------------------------------------- the centre (Case Management)
+  # A dummy participant: its ONIX takes the escalated flags and routes them to CENTRE_STUB_URL, by
+  # default a service named centre on its own network (compose.stubs.yml). It sends nothing.
+  render-centre:
+    <<: *render
+    command: ["sh", "/render.sh", "/templates", "/rendered"]
+    environment:
+      <<: *render-env
+      APP_NAME: onix-centre
+      SUBSCRIBER_ID: ${CENTRE_SUBSCRIBER_ID:?set CENTRE_SUBSCRIBER_ID in .env}
+      KEY_ID: ${CENTRE_KEY_ID:?set CENTRE_KEY_ID in .env}
+      SIGNING_PUBLIC_KEY: ${CENTRE_SIGNING_PUBLIC_KEY:?set CENTRE_SIGNING_PUBLIC_KEY in .env}
+      # Unset: B's private keys. The demonstration's centre id shares B's key pair (.env.example).
+      SIGNING_PRIVATE_KEY: ${CENTRE_SIGNING_PRIVATE_KEY:-${B_SIGNING_PRIVATE_KEY:?set B_SIGNING_PRIVATE_KEY in .env}}
+      ENCR_PUBLIC_KEY: ${CENTRE_ENCR_PUBLIC_KEY:?set CENTRE_ENCR_PUBLIC_KEY in .env}
+      ENCR_PRIVATE_KEY: ${CENTRE_ENCR_PRIVATE_KEY:-${B_ENCR_PRIVATE_KEY:?set B_ENCR_PRIVATE_KEY in .env}}
+      REDIS_ADDR: redis-centre:6379
+      CENTRE_STUB_URL: ${CENTRE_STUB_URL:-http://centre:8080}
+    volumes:
+      - ./onix-centre:/templates:ro
+      - ./onix/render.sh:/render.sh:ro
+      - onix-config-centre:/rendered
+
+  redis-centre:
+    <<: *redis
+    networks: [local-centre]
+
+  onix-centre:
+    <<: *onix
+    environment:
+      <<: *onix-env
+      POD_NAME: onix-centre
+    depends_on:
+      render-centre: { condition: service_completed_successfully }
+      redis-centre: { condition: service_healthy }
+    volumes:
+      - onix-config-centre:/app/config
+      - ../../docs/contracts/sygnal:/app/config/sygnal:ro
+    networks: [local-centre, network]
+
+networks:
+  # Each installation's own network. internal: no way in or out but through a service that also
+  # joins another network: its ONIX, and its dedi-proxy.
+  local-a:
+    internal: true
+  local-b:
+    internal: true
+  local-centre:
+    internal: true
+  # Between the ONIX, and out to DeDi and the schemas; Caddy (console/compose.yml) joins it to reach
+  # the ONIX receivers.
+  network: {}
+
+volumes:
+  onix-config-a:   # rendered configuration: holds the private key
+  onix-config-b:
+  onix-config-centre:
+  db-a:
+  db-b:

@@ -1,0 +1,15 @@
+# Keys and passwords: deploy/demo/.env holds the facilities' private keys. Never commit it.
+.env
+*.pem
+console-password
+console-auth.caddy
+
+# Build output
+build/
+.gradle/
+bin/
+out/
+
+# Editors
+.vscode/
+.idea/

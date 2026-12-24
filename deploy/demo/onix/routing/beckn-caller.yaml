@@ -1,0 +1,30 @@
+# Both Beckn callers, /bap/caller/<action> and /bpp/caller/<action>: a message the facility's HMIS
+# sends goes to the counter-party named in the message. From deploy-scripts-sygnal
+# routing-BAPCaller.yaml and routing-BPPCaller.yaml.
+routingRules:
+  # As seeker: requests go to context.bppUri.
+  - version: "2.0.0"
+    targetType: "bpp"
+    endpoints:
+      - select
+      - init
+      - confirm
+      - status
+      - cancel
+      - support
+      - track
+      - update
+      - rate
+  # As provider: callbacks go to context.bapUri.
+  - version: "2.0.0"
+    targetType: "bap"
+    endpoints:
+      - on_select
+      - on_init
+      - on_confirm
+      - on_status
+      - on_cancel
+      - on_support
+      - on_track
+      - on_update
+      - on_rate

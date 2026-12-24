@@ -1,0 +1,61 @@
+# LOCAL ONLY (listed in .git/info/exclude): the HMIS stubs of PR-10 as each installation's HMIS, and
+# as the centre, with its on_flag answers switched off (sygnal-exchange.md section 3.3).
+#
+#   (cd ../../stubs/hmis-stub && ./gradlew bootJar)
+#   docker compose -f compose.yml -f compose.stubs.yml up -d
+#
+# A's stub runs the scenarios and asks B's stub, over the "stubs" network, to send B's side.
+# Both send through their own ONIX's callers. Published on 127.0.0.1 to start scenarios.
+
+x-stub: &stub
+  image: hmis-stub:demo
+  build: ../../stubs/hmis-stub
+  restart: unless-stopped
+
+services:
+  hmis-a:
+    <<: *stub
+    environment:
+      STUB_PARTICIPANTID: ${A_SUBSCRIBER_ID}
+      STUB_ONIXURL: http://onix-a:8080
+      STUB_PUBLICONIXURL: http://onix-a:8080
+      STUB_COUNTERPARTY_ID: ${B_SUBSCRIBER_ID}
+      STUB_COUNTERPARTY_PUBLICONIXURL: http://onix-b:8080
+      STUB_COUNTERPARTY_STUBURL: http://hmis-b:8080
+      STUB_PATIENT_ENABLED: "true"
+    ports:
+      - "127.0.0.1:9081:8080"
+    networks: [local-a, stubs]
+
+  hmis-b:
+    <<: *stub
+    environment:
+      STUB_PARTICIPANTID: ${B_SUBSCRIBER_ID}
+      STUB_ONIXURL: http://onix-b:8080
+      STUB_PUBLICONIXURL: http://onix-b:8080
+      STUB_COUNTERPARTY_ID: ${A_SUBSCRIBER_ID}
+      STUB_COUNTERPARTY_PUBLICONIXURL: http://onix-a:8080
+      STUB_PATIENT_ENABLED: "true"
+    ports:
+      - "127.0.0.1:9082:8080"
+    networks: [local-b, stubs]
+
+  # The centre: records each escalated flag, answers 200 ACK, sends no on_flag. It runs no scenario,
+  # so the counter-party it is given is never used; the stub requires one.
+  centre:
+    <<: *stub
+    environment:
+      STUB_PARTICIPANTID: ${CENTRE_SUBSCRIBER_ID}
+      STUB_ONIXURL: http://onix-centre:8080
+      STUB_PUBLICONIXURL: http://onix-centre:8080
+      STUB_COUNTERPARTY_ID: ${A_SUBSCRIBER_ID}
+      STUB_COUNTERPARTY_PUBLICONIXURL: http://onix-a:8080
+      STUB_ANSWERFLAGS: "false"
+    # Also on "stubs", which is not internal: Docker publishes no port of a container whose networks
+    # are all internal.
+    ports:
+      - "127.0.0.1:9083:8080"
+    networks: [local-centre, stubs]
+
+networks:
+  stubs: {}

@@ -1,0 +1,42 @@
+# demo-console configuration. Every key is in ConsoleProperties; each is set from the environment
+# (deploy/demo/console/compose.yml), as CONSOLE_A_STUBURL for console.a.stubUrl.
+spring:
+  application:
+    name: demo-console
+  main:
+    banner-mode: off
+
+server:
+  port: 8080
+  forward-headers-strategy: native
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  health:
+    db:
+      enabled: false
+
+console:
+  a:
+    stub-url: http://hmis-a:8080
+    onix-url: http://onix-a:8080
+    db-url: jdbc:postgresql://postgres-a:5432/ccedb
+    db-user: cce_user
+  b:
+    stub-url: http://hmis-b:8080
+    onix-url: http://onix-b:8080
+    db-url: jdbc:postgresql://postgres-b:5432/ccedb
+    db-user: cce_user
+  centre:
+    stub-url: http://centre:8080
+  patient:
+    name: Zarina Qwertyson
+    identifier: MRN-7Q4X-0099
+  control-dir: /control
+  links:
+    a: https://spice.edge.mdtlabs.org
+    b: https://openmrs.edge.mdtlabs.org
+    centre: https://case-mgmt.edge.mdtlabs.org

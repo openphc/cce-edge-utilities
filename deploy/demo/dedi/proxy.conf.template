@@ -1,0 +1,19 @@
+# dedi-proxy, proxy mode (the default): passes the edge's query of the network's registry (D-36),
+# <url>/query/<network id>, through to the real DeDi. The edge is on its installation's internal
+# network and cannot reach DeDi itself; this container is on that network and on "network", which
+# reaches the internet. The nginx image fills ${DEDI_URL} from the environment.
+#
+# The records give each participant's url, such as https://openmrs.edge.mdtlabs.org/bpp/receiver;
+# the edge sends a flag there through its ONIX, which adds the action. Caddy, on the demonstration
+# server, takes .../receiver/sygnal/... to that participant's ONIX's Sygnal receiver
+# (console/Caddyfile).
+server {
+    listen 8080;
+
+    location /registry/dedi/ {
+        proxy_pass ${DEDI_URL}/;
+        proxy_ssl_server_name on;
+        proxy_connect_timeout 5s;
+        proxy_read_timeout 15s;
+    }
+}

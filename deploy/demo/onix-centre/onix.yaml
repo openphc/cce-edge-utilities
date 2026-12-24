@@ -1,0 +1,99 @@
+# ONIX v1.9.4 configuration of the centre, which stands in for Case Management (D-7,
+# sygnal-exchange.md section 3.3): a TEMPLATE, rendered by ../onix/render.sh as the facilities' is.
+#
+# One module, the Sygnal receiver, loading the pinned Sygnal v0.9 document (D-18). The centre takes
+# the flags the edges escalate and sends nothing, so it has no caller, and no edge to export audit
+# records to. Its receiver signs each ACK, which the sender's Sygnal caller checks against the
+# centre's DeDi record (validateAckSign): the centre needs a registered subscriber id and its keys.
+
+appName: "${APP_NAME}"
+log:
+  level: ${ONIX_LOG_LEVEL}
+  destinations:
+    - type: stdout
+  contextKeys:
+    - transactionId
+    - messageId
+    - subscriber_id
+    - module_id
+http:
+  port: 8080
+  timeout:
+    read: 60
+    write: 60
+    idle: 60
+pluginManager:
+  root: ./plugins
+
+modules:
+  # Flags escalated to Case Management. Its public address, the url of the centre's record in the
+  # edges' registry, is <host>/sygnal/receiver.
+  - name: sygnalReceiver
+    path: /sygnal/receiver/
+    handler:
+      type: std
+      role: bpp
+      subscriberId: ${SUBSCRIBER_ID}
+      httpClientConfig:
+        maxIdleConns: 1000
+        maxIdleConnsPerHost: 200
+        idleConnTimeout: 300s
+        responseHeaderTimeout: 10s
+      plugins:
+        registry:
+          id: dediregistry
+          config:
+            url: ${BECKN_REGISTRY_URL}
+            allowedNetworkIDs: "${BECKN_ALLOWED_NETWORK_IDS}"
+            timeout: 10
+            retry_max: 3
+            retry_wait_min: 100ms
+            retry_wait_max: 500ms
+        keyManager:
+          id: simplekeymanager
+          config:
+            subscriberId: ${SUBSCRIBER_ID}
+            keyId: ${KEY_ID}
+            signingPrivateKey: ${SIGNING_PRIVATE_KEY}
+            signingPublicKey: ${SIGNING_PUBLIC_KEY}
+            encrPrivateKey: ${ENCR_PRIVATE_KEY}
+            encrPublicKey: ${ENCR_PUBLIC_KEY}
+        cache:
+          id: cache
+          config:
+            addr: ${REDIS_ADDR}
+        payloadStore:
+          id: payloadstore
+          config:
+            ttl: "24h"
+            indexTTL: "25h"
+            maxBodyBytes: "1048576"
+            storeBody: "false"
+            storeSignature: "true"
+            compress: "true"
+        schemaValidator:
+          id: schemav2validator
+          config:
+            type: "file"
+            location: "./config/sygnal/sygnal-coordination-apis.yaml"
+            cacheTTL: "3600"
+            extendedSchema_enabled: "false"
+        signValidator:
+          id: signvalidator
+        signer:
+          id: signer
+        router:
+          id: router
+          config:
+            routingConfig: ./config/routing/sygnal-receiver.yaml
+        middleware:
+          - id: reqpreprocessor
+            config:
+              contextKeys: transactionId,messageId
+              role: bpp
+      steps:
+        - validateSign
+        - validateSchema
+        - addRoute
+        - storePayload
+        - signAck

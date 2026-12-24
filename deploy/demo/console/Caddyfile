@@ -1,0 +1,77 @@
+# The demonstration server's three domains. Each serves:
+#
+#   - its participants' ONIX receivers, open to the network, since ONIX checks each message's
+#     signature itself. The domains are the url of the participants' DeDi records, such as
+#     https://openmrs.edge.mdtlabs.org/bpp/receiver for B (bpp.openmrs.edge.mdtlabs.org). A Beckn
+#     message comes to <url>/<action>, and goes to that ONIX's Beckn receiver. A Sygnal message comes
+#     to <url>/sygnal/<action>, since the edge sends a flag to the record's url and ONIX adds the action:
+#     it goes to that ONIX's Sygnal receiver, /sygnal/receiver/sygnal/<action>.
+#   - everything else: one party's page of the console, behind one password. Caddy tells the console
+#     which with X-Demo-Party, in place of any such header from the browser.
+#
+# Certificates from Let's Encrypt, by the HTTP challenge on port 80.
+(party) {
+	basic_auth {
+		import /etc/caddy/auth.caddy
+	}
+	encode gzip
+	reverse_proxy console:8080 {
+		header_up X-Demo-Party {args[0]}
+	}
+}
+
+# A Sygnal message to <prefix>/sygnal/..., for the ONIX given: to its Sygnal receiver,
+# /sygnal/receiver/sygnal/... One uri replace: within a handle, Caddy runs rewrite before uri, whatever
+# their order here.
+(sygnal) {
+	handle {args[0]}/sygnal/* {
+		uri replace {args[0]}/sygnal/ /sygnal/receiver/sygnal/ 1
+		reverse_proxy {args[1]}:8080
+	}
+}
+
+# A participant's Sygnal receiver at its own url, <domain>/sygnal/receiver, the url its DeDi record
+# should give (D-24): to its ONIX's Sygnal receiver as it is.
+(receiver) {
+	handle /sygnal/receiver/* {
+		reverse_proxy {args[0]}:8080
+	}
+}
+
+# Facility A: bap.spice.edge.mdtlabs.org. Its record's url: https://spice.edge.mdtlabs.org/sygnal/receiver,
+# or, earlier, https://spice.edge.mdtlabs.org/bap/receiver.
+{$A_HOST} {
+	import receiver onix-a
+	import sygnal /bap/receiver onix-a
+	handle /bap/receiver/* {
+		reverse_proxy onix-a:8080
+	}
+	handle {
+		import party a
+	}
+}
+
+# Facility B: bpp.openmrs.edge.mdtlabs.org. Its record's url: https://openmrs.edge.mdtlabs.org/sygnal/receiver,
+# or, earlier, https://openmrs.edge.mdtlabs.org/bpp/receiver. The centre's earlier url was on this domain
+# too: https://openmrs.edge.mdtlabs.org/bap/receiver, which takes Sygnal only, since the centre's ONIX
+# has no Beckn modules.
+{$B_HOST} {
+	import receiver onix-b
+	import sygnal /bpp/receiver onix-b
+	import sygnal /bap/receiver onix-centre
+	handle /bpp/receiver/* {
+		reverse_proxy onix-b:8080
+	}
+	handle {
+		import party b
+	}
+}
+
+# The centre: bap.openmrs.edge.mdtlabs.org. Its record's url should be
+# https://case-mgmt.edge.mdtlabs.org/sygnal/receiver: B's domain cannot serve two Sygnal receivers.
+{$CENTRE_HOST} {
+	import receiver onix-centre
+	handle {
+		import party centre
+	}
+}
